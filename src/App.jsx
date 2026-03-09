@@ -2,53 +2,86 @@ import React, { useState, useEffect, useRef } from 'react';
 import LinkInput from './components/LinkInput';
 import VideoPlayer from './components/VideoPlayer';
 import SignAvatar from './components/SignAvatar';
-import transcriptData from './data/transcript.json';
+import { fetchSignWords } from './services/apiService';
 import { Bot, Ear, LayoutDashboard } from 'lucide-react';
 
 function App() {
   const [videoId, setVideoId] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentWord, setCurrentWord] = useState('');
-  const [currentTime, setCurrentTime] = useState(0);
+  
+  // API state
+  const [words, setWords] = useState([]);
+  const [isLoadingWords, setIsLoadingWords] = useState(false);
+  const [apiError, setApiError] = useState(null);
+  
+  // Animation state
+  const [currentWordIndex, setCurrentWordIndex] = useState(0);
   const playerRef = useRef(null);
   const timerRef = useRef(null);
 
-  const handleVideoSubmit = (id) => {
-    setVideoId(id);
-    setCurrentWord('');
-    setCurrentTime(0);
+  // How long to show each sign (in ms)
+  const WORD_INTERVAL_MS = 3000;
+
+  const handleVideoSubmit = async (id) => {
+    // Reset state for new video
+    setVideoId(null);
+    setWords([]);
+    setCurrentWordIndex(0);
+    setApiError(null);
+    setIsPlaying(false);
+    
+    setIsLoadingWords(true);
+    
+    try {
+      // 1. Fetch transcript words from FastAPI backend
+      const fetchedWords = await fetchSignWords(id);
+      
+      // 2. Success - store words and display the video/avatar players
+      setWords(fetchedWords);
+      setVideoId(id);
+    } catch (err) {
+      // 3. Error - display it below the input field and don't load the player
+      setApiError(err.message);
+    } finally {
+      setIsLoadingWords(false);
+    }
   };
 
   const syncTranslation = () => {
-    if (!playerRef.current) return;
-
-    // In a real app we'd get currentTime from playerRef.current.getCurrentTime()
-    // For mock sync, we'll increment time based on interval
-    setCurrentTime((prev) => {
-      const newTime = prev + 1;
-
-      // Find the word that corresponds to the current time window
-      // Our mock steps every 3 seconds
-      const currentEntry = transcriptData.slice().reverse().find(entry => newTime >= entry.time);
-      if (currentEntry) {
-        setCurrentWord(currentEntry.word);
+    // Every interval cycle, advance to the next word in the list
+    setCurrentWordIndex((prevIndex) => {
+      // If we've reached the end of the array, just hold on the last word
+      if (prevIndex >= words.length - 1) {
+        // Alternatively, we could wrap around: return 0;
+        return prevIndex;
       }
-      return newTime;
+      return prevIndex + 1;
     });
   };
 
   useEffect(() => {
-    if (isPlaying) {
-      timerRef.current = setInterval(syncTranslation, 1000);
+    if (isPlaying && words.length > 0) {
+      // Start the loop when the video plays
+      timerRef.current = setInterval(syncTranslation, WORD_INTERVAL_MS);
     } else {
+      // Pause loop if video stops
       if (timerRef.current) clearInterval(timerRef.current);
     }
-    return () => clearInterval(timerRef.current);
-  }, [isPlaying]);
+    
+    // Cleanup on unmount or deps change
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [isPlaying, words]);
 
   const onPlayerReady = (event) => {
     playerRef.current = event.target;
   };
+  
+  // Get the current word string to pass to the Avatar
+  const currentWord = words.length > 0 && currentWordIndex < words.length 
+    ? words[currentWordIndex] 
+    : '';
 
   return (
     <div className="min-h-screen bg-slate-50 relative overflow-hidden">
@@ -74,7 +107,11 @@ function App() {
 
         {/* Input Section */}
         <div className="mb-12">
-          <LinkInput onVideoSubmit={handleVideoSubmit} />
+          <LinkInput 
+            onVideoSubmit={handleVideoSubmit} 
+            isLoading={isLoadingWords}
+            apiError={apiError}
+          />
         </div>
 
         {/* Main Content Area */}
@@ -97,7 +134,12 @@ function App() {
 
             {/* Sign Avatar Column */}
             <div className="lg:col-span-4 h-full">
-              <SignAvatar currentWord={currentWord} isPlaying={isPlaying} />
+              <SignAvatar 
+                currentWord={currentWord} 
+                isPlaying={isPlaying} 
+                wordList={words}
+                currentIndex={currentWordIndex}
+              />
             </div>
 
           </div>
